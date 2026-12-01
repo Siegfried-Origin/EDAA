@@ -375,3 +375,18 @@ float3 ps_copy(float4 pos : SV_Position) : SV_Target
 {
     return history_tex.Load(int3(pos.xy, 0)).rgb;
 }
+
+
+// Same copy with every channel made finite (NaN -> 0, +Inf -> largest
+// R11G11B10 value): XeSS spreads a single NaN or Inf of its input over the
+// whole image through its history and auto exposure (black frame).
+float3 ps_copy_finite(float4 pos : SV_Position) : SV_Target
+{
+    const float3 c = history_tex.Load(int3(pos.xy, 0)).rgb;
+    // Bit test: unlike c != c, fxc does not optimise it away.
+    const uint3 bits = asuint(c);
+    const bool3 special = (bits & 0x7f800000) == 0x7f800000;
+    const bool3 nan = special && (bits & 0x007fffff) != 0;
+    const float3 finite = special ? (nan ? 0.0 : 65000.0) : c;
+    return max(finite, 0.0);
+}

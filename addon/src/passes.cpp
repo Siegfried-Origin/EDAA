@@ -96,7 +96,7 @@ namespace edaa
         {
             ID3D11Device* device = nullptr; // not owned
             ComPtr<ID3D11VertexShader> vs;
-            ComPtr<ID3D11PixelShader> ps_motion, ps_debug, ps_taa, ps_copy, ps_hud_mask, ps_taau, ps_sharpen, ps_flare_depth;
+            ComPtr<ID3D11PixelShader> ps_motion, ps_debug, ps_taa, ps_copy, ps_copy_finite, ps_hud_mask, ps_taau, ps_sharpen, ps_flare_depth;
             ComPtr<ID3D11Buffer> motion_cb, taa_cb, object_cb, flare_cb;
             ComPtr<ID3D11SamplerState> linear_clamp;
             ComPtr<ID3D11BlendState> max_blend; // HUD mask accumulation
@@ -106,6 +106,7 @@ namespace edaa
             target motion, mask, history[2];
             target upscaler_output; // DLAA/XeSS output (UAV), created on first use
             target depth_copy; // R32_FLOAT copy of the scene depth for XeSS
+            target color_copy; // R11G11B10_FLOAT copy of the scene for XeSS, NaN and Inf removed
             target upscale_input; // upscaling: typed copy of the game's tonemapped image (it is typeless)
             target hud_snapshot; // upscaling: scene at the resolve point, before the cockpit HUD
             target hud_mask; // upscaling: R8, 1 where the HUD was drawn (ps_hud_mask)
@@ -232,6 +233,7 @@ namespace edaa
                 SUCCEEDED(device->CreatePixelShader(g_ps_debug, sizeof(g_ps_debug), nullptr, &gpu.ps_debug)) &&
                 SUCCEEDED(device->CreatePixelShader(g_ps_taa, sizeof(g_ps_taa), nullptr, &gpu.ps_taa)) &&
                 SUCCEEDED(device->CreatePixelShader(g_ps_copy, sizeof(g_ps_copy), nullptr, &gpu.ps_copy)) &&
+                SUCCEEDED(device->CreatePixelShader(g_ps_copy_finite, sizeof(g_ps_copy_finite), nullptr, &gpu.ps_copy_finite)) &&
                 SUCCEEDED(device->CreatePixelShader(g_ps_hud_mask, sizeof(g_ps_hud_mask), nullptr, &gpu.ps_hud_mask)) &&
                 SUCCEEDED(device->CreatePixelShader(g_ps_taau, sizeof(g_ps_taau), nullptr, &gpu.ps_taau)) &&
                 SUCCEEDED(device->CreatePixelShader(g_ps_sharpen, sizeof(g_ps_sharpen), nullptr, &gpu.ps_sharpen)) &&
@@ -292,6 +294,7 @@ namespace edaa
             gpu.history_valid = false;
             gpu.upscaler_output = {};
             gpu.depth_copy = {};
+            gpu.color_copy = {};
             gpu.hud_snapshot = {};
             gpu.hud_mask = {};
             gpu.upscaler_last = -1;
@@ -795,6 +798,20 @@ namespace edaa
                 ctx->PSSetShader(gpu.ps_copy.Get(), nullptr, 0);
                 ctx->Draw(3, 0);
                 u.depth = gpu.depth_copy.tex.Get();
+
+                // XeSS turns the whole image black from a single NaN or Inf pixel
+                // (another add-on may write them into the scene): finite copy.
+                if (!gpu.color_copy.tex && !create_target(DXGI_FORMAT_R11G11B10_FLOAT, gpu.color_copy)) {
+                    return false;
+                }
+
+                bind_srvs(ctx, {});
+                ID3D11RenderTargetView* const color_target[] = { gpu.color_copy.rtv.Get() };
+                ctx->OMSetRenderTargets(1, color_target, nullptr);
+                bind_srvs(ctx, { nullptr, gpu.color.srv.Get() });
+                ctx->PSSetShader(gpu.ps_copy_finite.Get(), nullptr, 0);
+                ctx->Draw(3, 0);
+                u.color = gpu.color_copy.tex.Get();
             }
 
             // The backend reads the scene, depth and motion vectors and writes its output: unbind ours.
