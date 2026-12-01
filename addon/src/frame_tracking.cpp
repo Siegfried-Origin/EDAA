@@ -24,7 +24,6 @@
 #include <cmath>
 #include <cstdio>
 #include <unordered_map>
-#include <unordered_set>
 #include <vector>
 
 using namespace reshade::api;
@@ -56,18 +55,23 @@ namespace edaa
             uint32_t trace_lines = 0;
         };
 
-        // Depth-stencil state objects that pass the geometry test, and pixel
-        // shaders marking the resolve point.
+        // What a game pipeline object (one D3D11 shader or state object) means
+        // to EDAA: one table, so a bind costs a single lookup (thousands per frame).
+        struct pipeline_info
+        {
+            uint64_t hash = 0; // pixel or compute shader hash (resolve point, frame trace, pass cycler)
+            int depth_func = -1; // compare_op of a depth-stencil state, -1 = depth test off
+            bool depth_test_ok = false; // depth-stencil state passing the reverse-Z geometry test
+            bool depth_write = false;
+            bool blend_on = false; // blend state with blending on render target 0
+            bool resolve_ps = false; // bloom downsample pixel shader (TAA resolve point)
+            bool hud_ps = false; // cockpit HUD pixel shader
+            bool map_ps = false; // system map pixel shader
+            bool flare_vs = false; // lens flare vertex shader
+        };
+
         std::mutex pipelines_mutex;
-        std::unordered_map<uint64_t, bool> depth_states;
-        std::unordered_set<uint64_t> resolve_shaders;
-        std::unordered_set<uint64_t> hud_shaders;
-        std::unordered_set<uint64_t> map_shaders;
-        std::unordered_set<uint64_t> flare_shaders;
-        // For the frame trace: pixel shader hashes, blend and depth-write states.
-        std::unordered_map<uint64_t, uint64_t> pixel_hashes;
-        std::unordered_map<uint64_t, bool> blend_states, depth_writes;
-        std::unordered_map<uint64_t, int> depth_funcs;
+        std::unordered_map<uint64_t, pipeline_info> pipelines;
 
         // 3DMigoto hash (FNV-1, seed 0) of the bloom downsample pixel shader that
         // first reads the HDR scene (docs/reverse-engineering.md section 3).
@@ -85,7 +89,6 @@ namespace edaa
         // Lens flare vertex shader: tests its light against the linear depth
         // with 25 point taps (docs/reverse-engineering.md section 10).
         constexpr uint64_t lens_flare_vs = 0x67f61c49b735ca4eull;
-        std::unordered_map<uint64_t, uint64_t> compute_hashes; // compute pipeline -> shader hash
 
 
         bool is_tiled_lighting(uint64_t hash)
@@ -176,75 +179,73 @@ namespace edaa
                 return;
             }
 
+            pipeline_info info;
+            bool known = false;
+
             for (uint32_t i = 0; i < count; ++i) {
-                if (subobjects[i].type == pipeline_subobject_type::vertex_shader && subobjects[i].data != nullptr) {
-                    const auto& desc = *static_cast<const shader_desc*>(subobjects[i].data);
+                const pipeline_subobject& sub = subobjects[i];
 
-                    if (desc.code != nullptr && shader_hash(desc.code, desc.code_size) == lens_flare_vs) {
-                        const std::lock_guard<std::mutex> lock(pipelines_mutex);
-                        flare_shaders.insert(pipeline.handle);
-                        reshade::log::message(reshade::log::level::info, "EDAA: lens flare shader found");
-                    }
-
+                if (sub.data == nullptr) {
                     continue;
                 }
 
-                if (subobjects[i].type == pipeline_subobject_type::compute_shader && subobjects[i].data != nullptr) {
-                    const auto& desc = *static_cast<const shader_desc*>(subobjects[i].data);
-                    const uint64_t hash = desc.code != nullptr ? shader_hash(desc.code, desc.code_size) : 0;
+                switch (sub.type) {
+                    case pipeline_subobject_type::vertex_shader:
+                        {
+                            const auto& desc = *static_cast<const shader_desc*>(sub.data);
 
-                    const std::lock_guard<std::mutex> lock(pipelines_mutex);
-                    compute_hashes[pipeline.handle] = hash;
+                            if (desc.code != nullptr && shader_hash(desc.code, desc.code_size) == lens_flare_vs) {
+                                info.flare_vs = known = true;
+                                reshade::log::message(reshade::log::level::info, "EDAA: lens flare shader found");
+                            }
+                            break;
+                        }
+                    case pipeline_subobject_type::compute_shader:
+                    case pipeline_subobject_type::pixel_shader:
+                        {
+                            const auto& desc = *static_cast<const shader_desc*>(sub.data);
+                            info.hash = desc.code != nullptr ? shader_hash(desc.code, desc.code_size) : 0;
+                            known = true;
 
-                    continue;
+                            if (sub.type == pipeline_subobject_type::compute_shader) {
+                                break;
+                            }
+
+                            if (info.hash == bloom_downsample_ps) {
+                                info.resolve_ps = true;
+                                reshade::log::message(reshade::log::level::info, "EDAA: bloom downsample shader found (TAA resolve point)");
+                            }
+                            else if (std::find(std::begin(map_ps_hashes), std::end(map_ps_hashes), info.hash) != std::end(map_ps_hashes)) {
+                                info.map_ps = true;
+                            }
+                            else if (info.hash == hud_ps_hash) {
+                                info.hud_ps = true;
+                                reshade::log::message(reshade::log::level::info, "EDAA: cockpit HUD shader found");
+                            }
+                            break;
+                        }
+                    case pipeline_subobject_type::blend_state:
+                        info.blend_on = static_cast<const blend_desc*>(sub.data)->blend_enable[0];
+                        known = true;
+                        break;
+                    case pipeline_subobject_type::depth_stencil_state:
+                        {
+                            const auto& ds = *static_cast<const depth_stencil_desc*>(sub.data);
+                            info.depth_write = ds.depth_enable && ds.depth_write_mask;
+                            info.depth_func = ds.depth_enable ? static_cast<int>(ds.depth_func) : -1;
+                            info.depth_test_ok = ds.depth_enable &&
+                                (ds.depth_func == compare_op::greater || ds.depth_func == compare_op::greater_equal || ds.depth_func == compare_op::equal);
+                            known = true;
+                            break;
+                        }
+                    default:
+                        break;
                 }
+            }
 
-                if (subobjects[i].type == pipeline_subobject_type::pixel_shader && subobjects[i].data != nullptr) {
-                    const auto& desc = *static_cast<const shader_desc*>(subobjects[i].data);
-                    const uint64_t hash = desc.code != nullptr ? shader_hash(desc.code, desc.code_size) : 0;
-                    {
-                        const std::lock_guard<std::mutex> lock(pipelines_mutex);
-                        pixel_hashes[pipeline.handle] = hash;
-                    }
-
-                    if (hash == bloom_downsample_ps) {
-                        const std::lock_guard<std::mutex> lock(pipelines_mutex);
-                        resolve_shaders.insert(pipeline.handle);
-                        reshade::log::message(reshade::log::level::info, "EDAA: bloom downsample shader found (TAA resolve point)");
-                    }
-                    else if (std::find(std::begin(map_ps_hashes), std::end(map_ps_hashes), hash) != std::end(map_ps_hashes)) {
-                        const std::lock_guard<std::mutex> lock(pipelines_mutex);
-                        map_shaders.insert(pipeline.handle);
-                    }
-                    else if (hash == hud_ps_hash) {
-                        const std::lock_guard<std::mutex> lock(pipelines_mutex);
-                        hud_shaders.insert(pipeline.handle);
-                        reshade::log::message(reshade::log::level::info, "EDAA: cockpit HUD shader found");
-                    }
-
-                    continue;
-                }
-
-                if (subobjects[i].type == pipeline_subobject_type::blend_state && subobjects[i].data != nullptr) {
-                    const std::lock_guard<std::mutex> lock(pipelines_mutex);
-                    blend_states[pipeline.handle] = static_cast<const blend_desc*>(subobjects[i].data)->blend_enable[0];
-                    continue;
-                }
-
-                if (subobjects[i].type != pipeline_subobject_type::depth_stencil_state || subobjects[i].data == nullptr) {
-                    continue;
-                }
-
-                {
-                    const auto& ds = *static_cast<const depth_stencil_desc*>(subobjects[i].data);
-                    const std::lock_guard<std::mutex> lock(pipelines_mutex);
-                    depth_writes[pipeline.handle] = ds.depth_enable && ds.depth_write_mask;
-                    depth_funcs[pipeline.handle] = ds.depth_enable ? static_cast<int>(ds.depth_func) : -1;
-                }
-                const auto& desc = *static_cast<const depth_stencil_desc*>(subobjects[i].data);
-                const bool ok = desc.depth_enable && (desc.depth_func == compare_op::greater || desc.depth_func == compare_op::greater_equal || desc.depth_func == compare_op::equal);
+            if (known) {
                 const std::lock_guard<std::mutex> lock(pipelines_mutex);
-                depth_states[pipeline.handle] = ok;
+                pipelines[pipeline.handle] = info;
             }
         }
 
@@ -256,16 +257,7 @@ namespace edaa
             }
 
             const std::lock_guard<std::mutex> lock(pipelines_mutex);
-            depth_states.erase(pipeline.handle);
-            resolve_shaders.erase(pipeline.handle);
-            pixel_hashes.erase(pipeline.handle);
-            blend_states.erase(pipeline.handle);
-            depth_writes.erase(pipeline.handle);
-            depth_funcs.erase(pipeline.handle);
-            hud_shaders.erase(pipeline.handle);
-            compute_hashes.erase(pipeline.handle);
-            map_shaders.erase(pipeline.handle);
-            flare_shaders.erase(pipeline.handle);
+            pipelines.erase(pipeline.handle);
         }
 
 
@@ -288,37 +280,39 @@ namespace edaa
                 return;
             }
 
-            const std::lock_guard<std::mutex> lock(pipelines_mutex);
+            pipeline_info info; // unknown or unbound: defaults
+            {
+                const std::lock_guard<std::mutex> lock(pipelines_mutex);
+                const auto it = pipelines.find(pipeline.handle);
+
+                if (it != pipelines.end()) {
+                    info = it->second;
+                }
+            }
 
             if (depth) {
-                const auto it = depth_states.find(pipeline.handle);
-                ctx->depth_test_ok = it != depth_states.end() && it->second;
-                const auto w = depth_writes.find(pipeline.handle);
-                ctx->depth_write = w != depth_writes.end() && w->second;
-                const auto f = depth_funcs.find(pipeline.handle);
-                ctx->depth_func = f != depth_funcs.end() ? f->second : -1;
+                ctx->depth_test_ok = info.depth_test_ok;
+                ctx->depth_write = info.depth_write;
+                ctx->depth_func = info.depth_func;
             }
 
             if (blend) {
-                const auto it = blend_states.find(pipeline.handle);
-                ctx->blend_on = it != blend_states.end() && it->second;
+                ctx->blend_on = info.blend_on;
             }
 
             if (vertex) {
-                ctx->flare_vs = flare_shaders.count(pipeline.handle) != 0;
+                ctx->flare_vs = info.flare_vs;
             }
 
             if (compute) {
-                const auto h = compute_hashes.find(pipeline.handle);
-                ctx->cs_hash = h != compute_hashes.end() ? h->second : 0;
+                ctx->cs_hash = info.hash;
             }
 
             if (pixel) {
-                ctx->resolve_ps = resolve_shaders.count(pipeline.handle) != 0;
-                const auto h = pixel_hashes.find(pipeline.handle);
-                ctx->ps_hash = h != pixel_hashes.end() ? h->second : 0;
-                ctx->hud_ps = hud_shaders.count(pipeline.handle) != 0;
-                ctx->map_ps = map_shaders.count(pipeline.handle) != 0;
+                ctx->resolve_ps = info.resolve_ps;
+                ctx->ps_hash = info.hash;
+                ctx->hud_ps = info.hud_ps;
+                ctx->map_ps = info.map_ps;
             }
         }
 
