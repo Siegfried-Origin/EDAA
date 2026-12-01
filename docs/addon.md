@@ -204,7 +204,7 @@ Output: `build\Release\EDAA.addon64` (static CRT) and, with the SDKs,
 all three for the game folder. `-DEDAA_WITH_XESS=OFF` builds without XeSS.
 Dependencies are git submodules in `third_party/`, pinned to a version:
 ReShade (tag v6.8.0, add-on API headers), Dear ImGui (the commit ReShade
-6.8.0 uses) and the NVIDIA DLSS SDK (310.9.1). The DLSS repository is large
+6.8.0 uses) and the NVIDIA DLSS SDK (310.9.16). The DLSS repository is large
 (~1.6 GB even shallow); EDAA uses its headers, `nvsdk_ngx_s.lib` and the
 release `nvngx_dlss.dll`. The submodule only references NVIDIA's repository:
 the SDK license (NVIDIA RTX SDKs) allows shipping it only inside an

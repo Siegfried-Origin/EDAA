@@ -4,7 +4,7 @@ EDAA itself is released under the MIT License (`LICENSE`). It includes or is bui
 license texts are installed in `Program Files\EDAA\licenses` and are in the
 `third_party/` submodules of the source repository.
 
-## NVIDIA DLSS SDK (DLSS 310.9.1)
+## NVIDIA DLSS SDK (DLSS 310.9.16)
 
 - Used for: NVIDIA DLAA (`nvsdk_ngx_s.lib` linked into `EDAA.addon64`,
   `nvngx_dlss.dll` shipped next to it).
