@@ -257,6 +257,7 @@ namespace edaa
 
             edit(ImGui::Checkbox("Vehicle motion (cockpit follows head movements)", &s.config.vehicle_motion));
             edit(ImGui::Checkbox("Lighting follows the jitter (stable shadow edges)", &s.config.fix_sun_shadows));
+            edit(ImGui::Checkbox("Stable lens flare (no flicker near occluders and screen edges)", &s.config.stable_flare_depth));
 
             if (below || s.config.game_upscale) {
                 edit(ImGui::Checkbox("Below 1x, let the game upscale (bilinear or FSR) after the anti-aliasing", &s.config.game_upscale));

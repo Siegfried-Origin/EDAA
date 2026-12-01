@@ -52,6 +52,16 @@ add_custom_command(
 	DEPENDS ${SHADOW_SRC} ${CMAKE_SOURCE_DIR}/addon/shaders/combine.cmake
 	COMMENT "Compiling shadow_fix.hlsl"
 )
+set(FLARE_SRC ${CMAKE_SOURCE_DIR}/addon/shaders/flare_depth.hlsl)
+set(FLARE_HEADER ${SHADER_OUT}/flare_shaders.h)
+add_custom_command(
+	OUTPUT ${FLARE_HEADER}
+	COMMAND ${CMAKE_COMMAND} -E make_directory ${SHADER_OUT}
+	COMMAND ${FXC} /nologo /O3 /T ps_5_0 /E ps_flare_depth /Vn g_ps_flare_depth /Fh ${SHADER_OUT}/ps_flare_depth.h ${FLARE_SRC}
+	COMMAND ${CMAKE_COMMAND} -DOUT=${FLARE_HEADER} -DHEADERS=ps_flare_depth.h -P ${CMAKE_SOURCE_DIR}/addon/shaders/combine.cmake
+	DEPENDS ${FLARE_SRC} ${CMAKE_SOURCE_DIR}/addon/shaders/combine.cmake
+	COMMENT "Compiling flare_depth.hlsl"
+)
 
 # Version and build date/time shown in the overlay, refreshed on every build.
 # The version comes from "git describe" unless EDAA_VERSION is set (release workflow).
@@ -82,6 +92,7 @@ add_library(edaa SHARED
 	${SHADER_HEADER}
 	${TAA_HEADER}
 	${SHADOW_HEADER}
+	${FLARE_HEADER}
 )
 target_include_directories(edaa SYSTEM PRIVATE ${RESHADE_INCLUDE} ${IMGUI_INCLUDE})
 target_include_directories(edaa PRIVATE ${SHADER_OUT})

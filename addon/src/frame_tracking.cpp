@@ -44,6 +44,7 @@ namespace edaa
             bool resolve_ps = false; // bound pixel shader is the game's first bloom downsample
             bool hud_ps = false; // bound pixel shader is the cockpit HUD/hologram shader
             bool map_ps = false; // bound pixel shader belongs to the system map
+            bool flare_vs = false; // bound vertex shader is the game's lens flare
             uint64_t rt0 = 0; // first bound render target (resource handle), its size and format
             uint32_t rt0_w = 0, rt0_h = 0;
             format rt0_format = format::unknown;
@@ -62,6 +63,7 @@ namespace edaa
         std::unordered_set<uint64_t> resolve_shaders;
         std::unordered_set<uint64_t> hud_shaders;
         std::unordered_set<uint64_t> map_shaders;
+        std::unordered_set<uint64_t> flare_shaders;
         // For the frame trace: pixel shader hashes, blend and depth-write states.
         std::unordered_map<uint64_t, uint64_t> pixel_hashes;
         std::unordered_map<uint64_t, bool> blend_states, depth_writes;
@@ -80,6 +82,9 @@ namespace edaa
         constexpr uint64_t tiled_lighting_cs[] = { 0x932e687ab8739aebull, 0xa6542bbe3011f87full, 0xb499f7667d34932cull, 0x083dc2646abe2d51ull };
         // Ambient occlusion (HBAO+ style, on deinterleaved depth).
         constexpr uint64_t occlusion_cs = 0x403797e056b7801dull;
+        // Lens flare vertex shader: tests its light against the linear depth
+        // with 25 point taps (docs/reverse-engineering.md section 10).
+        constexpr uint64_t lens_flare_vs = 0x67f61c49b735ca4eull;
         std::unordered_map<uint64_t, uint64_t> compute_hashes; // compute pipeline -> shader hash
 
 
@@ -172,6 +177,18 @@ namespace edaa
             }
 
             for (uint32_t i = 0; i < count; ++i) {
+                if (subobjects[i].type == pipeline_subobject_type::vertex_shader && subobjects[i].data != nullptr) {
+                    const auto& desc = *static_cast<const shader_desc*>(subobjects[i].data);
+
+                    if (desc.code != nullptr && shader_hash(desc.code, desc.code_size) == lens_flare_vs) {
+                        const std::lock_guard<std::mutex> lock(pipelines_mutex);
+                        flare_shaders.insert(pipeline.handle);
+                        reshade::log::message(reshade::log::level::info, "EDAA: lens flare shader found");
+                    }
+
+                    continue;
+                }
+
                 if (subobjects[i].type == pipeline_subobject_type::compute_shader && subobjects[i].data != nullptr) {
                     const auto& desc = *static_cast<const shader_desc*>(subobjects[i].data);
                     const uint64_t hash = desc.code != nullptr ? shader_hash(desc.code, desc.code_size) : 0;
@@ -248,6 +265,7 @@ namespace edaa
             hud_shaders.erase(pipeline.handle);
             compute_hashes.erase(pipeline.handle);
             map_shaders.erase(pipeline.handle);
+            flare_shaders.erase(pipeline.handle);
         }
 
 
@@ -258,8 +276,9 @@ namespace edaa
             const bool pixel = (stages & pipeline_stage::pixel_shader) != 0;
             const bool blend = (stages & pipeline_stage::output_merger) != 0;
             const bool compute = (stages & pipeline_stage::compute_shader) != 0;
+            const bool vertex = (stages & pipeline_stage::vertex_shader) != 0;
 
-            if (!depth && !pixel && !blend && !compute) {
+            if (!depth && !pixel && !blend && !compute && !vertex) {
                 return;
             }
 
@@ -283,6 +302,10 @@ namespace edaa
             if (blend) {
                 const auto it = blend_states.find(pipeline.handle);
                 ctx->blend_on = it != blend_states.end() && it->second;
+            }
+
+            if (vertex) {
+                ctx->flare_vs = flare_shaders.count(pipeline.handle) != 0;
             }
 
             if (compute) {
@@ -832,6 +855,7 @@ namespace edaa
         bool on_any_draw(command_list* cmd_list, const char* kind, uint32_t count, uint32_t instances, bool fullscreen, bool single_quad)
         {
             restore_shadow_constants(cmd_list);
+            restore_flare_depth(cmd_list);
             auto* ctx = context_of(cmd_list);
 
             if (ctx == nullptr) {
@@ -856,6 +880,10 @@ namespace edaa
                 return true; // replaced by the upscaler
             }
 
+            if (ctx->flare_vs) {
+                bind_flare_depth(cmd_list); // only once the stable depth exists this frame
+            }
+
             apply_viewport(cmd_list, ctx, want, jx, jy);
             trace_draw(ctx, kind, count, instances);
             return false;
@@ -867,6 +895,7 @@ namespace edaa
         {
             EDAA_PROFILE(draws);
             restore_shadow_constants(cmd_list);
+            restore_flare_depth(cmd_list);
             auto* ctx = context_of(cmd_list);
 
             if (ctx == nullptr) {

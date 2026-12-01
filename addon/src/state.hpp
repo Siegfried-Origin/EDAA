@@ -78,6 +78,7 @@ namespace edaa
         bool mask_auto_off_on_foot = true; // no vehicle on foot: the ground near the feet must move
         bool vehicle_motion = true; // cockpit/SRV pixels get the vehicle's motion (t33), else none
         bool fix_sun_shadows = true; // jittered view rays for the sun shadow mask and the tiled lighting (shadow_fix.cpp)
+        bool stable_flare_depth = true; // the lens flare tests its light against an accumulated depth (flare_depth.hlsl)
         bool jitter_overlay_draws = true; // also jitter decals, light volumes and glows (else they z-fight and flicker)
         bool object_analysis = false; // developer: read t33 and match instances across frames
         int debug = 0; // debug_view
@@ -326,6 +327,12 @@ namespace edaa
     bool fix_lighting_constants(reshade::api::command_list* cmd_list, float jitter_x, float jitter_y, uint32_t width, uint32_t height);
     // Same for the ambient occlusion compute shader (its cb0).
     bool fix_occlusion_constants(reshade::api::command_list* cmd_list, float jitter_x, float jitter_y, uint32_t width, uint32_t height);
+
+    // Lens flare draw (after the resolve): binds the stable depth in place of
+    // the game's linear depth (VS t0); false if the draw is left as it is.
+    // restore_flare_depth() binds the game's view again (next draw).
+    bool bind_flare_depth(reshade::api::command_list* cmd_list);
+    void restore_flare_depth(reshade::api::command_list* cmd_list);
 
     // Runs the motion vector and TAA passes, right before the game's bloom (state not locked).
     void run_resolve(reshade::api::command_list* cmd_list);

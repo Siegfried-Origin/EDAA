@@ -331,6 +331,17 @@ defaults" restores the values below. The debug view always starts off.
   cb0[4].zw) * z`) gets `cb0[4].zw += -j / size * cb0[4].xy`.
   What remains: the light right next to a strip light (`5a221a56fe342ec9`)
   changes so fast that it still flickers a little in motion below 1x.
+* The game's lens flare (star ghosts, VS `67f61c49b735ca4e`) is drawn after
+  the resolve and tests its light with 25 point taps of the linear depth
+  (reverse-engineering.md section 10): with the jitter it flickered near
+  occluders and at the screen edges. Option "Stable lens flare" (on) runs
+  `flare_depth.hlsl` after the motion pass, in every method: the scene depth
+  accumulated over the jitter phases (reverse-Z, reprojected, clamped to the
+  3x3 neighbourhood, history weight 0.9), written as the game's linear depth
+  (`near / z`, sky 1e17). At the flare draw only, it replaces the game's VS
+  `t0` (checked: `R32_FLOAT` at render size); the game's view is bound
+  again at the next draw unless the game binds another. Side effect:
+  occluders are dilated by up to a pixel for the flare test.
 * Map detection takes effect one frame after the map appears (one frame
   with jitter when it opens). The galaxy map is not flagged as a map but
   is not affected either: it has no G-buffer scene with a main camera, so

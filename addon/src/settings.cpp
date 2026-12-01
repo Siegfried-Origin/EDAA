@@ -51,6 +51,7 @@ namespace edaa
             EDAA_FIELD(object_analysis, boolean),
             EDAA_FIELD(jitter_overlay_draws, boolean),
             EDAA_FIELD(fix_sun_shadows, boolean),
+            EDAA_FIELD(stable_flare_depth, boolean),
             EDAA_FIELD(vehicle_motion, boolean),
             EDAA_FIELD(aa_method, integer),
             EDAA_FIELD(game_upscale, boolean),

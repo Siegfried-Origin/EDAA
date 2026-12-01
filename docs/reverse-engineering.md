@@ -473,3 +473,54 @@ frames. The add-on uses this to pause jitter and TAA from the first tile
 on (`camera_tracker.cpp`, see addon.md); otherwise the history blends the
 tiles together and the jitter shifts them. Tool: off-centre terms are easy
 to list from a `rd_dump_frame.py` dump (`check_layout.py` prints the views).
+
+## 10. Lens flare (star ghosts) and its occlusion test
+
+Found on the ED Ray captures (Documents\ED Ray captures, e.g.
+20261117-173207, 2560x1440, EDAA jitter active). Shaders decompiled with
+vkd3d-compiler (DXBC -> SPIR-V) + spirv-cross.
+
+The lens flare is one instanced draw, present in every capture (two when
+two light sources are in view), and always the **last draw into the HDR
+scene, right before the first bloom downsample** (`b196cbbdf516e150`):
+
+* VS `67f61c49b735ca4e`, PS `30d735119c892bde`, 6 indices x 12 instances
+  (one sprite per ghost), additive blend, no depth test, viewport not
+  jittered (it is drawn after the EDAA resolve);
+* PS: two BC7 2048x1024 sprite atlases, colour x `cb1 c92`, `c90`;
+* VS `t0`: the game's linear depth (`R32_FLOAT`, render size, built from
+  the jittered G-buffer depth), sampler `s0` point filter, clamp.
+
+Occlusion test, all in the VS: the light is projected with the cb0
+matrix rows 4, 5, 7 (not jittered: EDAA jitters with the viewport), then
+**25 point taps on a 5x5 grid, one texel apart** (`1 / cb1 c332.xy`),
+centred on the light. Each tap is 1 when the light's depth is closer than
+the scene depth. Visibility = count x 0.04; it multiplies the ghost colour,
+and the sprite is culled (position 0) when no tap is visible. The ghost
+size is already attenuated towards the screen edges by the game
+(`1 - |ndc| x (1 - v3.zw)`, clamped to [0.2, 1]).
+
+Consequences with jitter:
+
+* the depth buffer moves by up to +-0.5 texel each frame while the taps do
+  not: when an occluder edge (canopy frame, strut, station edge) lies in
+  the 5x5 window, whole tap columns/rows flip, i.e. 4 % per tap, 20 % per
+  column, every frame;
+* near or past the screen edge the clamp sampler sends many taps to the
+  same border texels, so one texel decides up to 5 taps: bigger jumps,
+  this is the "flicker when the star is at the screen edge";
+* the draw comes after the TAA resolve, so nothing smooths it. Moving the
+  resolve after it would not help either: the ghosts are smooth sprites,
+  the neighbourhood clip box is tight, the per-frame change goes through.
+
+Without jitter the test is stable (same texels every frame), which is why
+the game alone does not flicker. The game's bloom first downsample is
+already a Karis average (13 taps, weights 1 / (1 + luma)), and the TAA
+filters in compressed HDR, so a Karis average is not the missing piece.
+
+Fix (option "Stable lens flare", addon.md Known limits): this draw gets a
+depth that does not move with the jitter, accumulated by EDAA after the
+motion pass (`flare_depth.hlsl`) and bound to VS `t0` for this draw only,
+so the game's test stays as it is. The game's linear depth is
+`cb2.z / (z + cb2.w)` with cb2 = (near, -0, near, -0), clamped to 1e17
+(pixel shader `6dbaa95de389a537`); the stable depth uses the same form.
