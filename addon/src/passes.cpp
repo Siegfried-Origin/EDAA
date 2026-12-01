@@ -19,6 +19,7 @@
 // Rendering uses D3D11 directly, with the game's state saved and restored.
 
 #include "profile.hpp"
+#include "gpu_timing.hpp"
 #include "events.hpp"
 #include "state.hpp"
 
@@ -957,17 +958,23 @@ namespace edaa
             set_viewport(ctx, w, h);
 
             // 1. Motion vectors + vehicle mask.
-            bind_srvs(ctx, {});
-            ID3D11RenderTargetView* const motion_targets[] = { gpu.motion.rtv.Get(), gpu.mask.rtv.Get() };
-            ctx->OMSetRenderTargets(2, motion_targets, nullptr);
-            ID3D11Buffer* const motion_cb[] = { gpu.motion_cb.Get() };
-            ctx->PSSetConstantBuffers(0, 1, motion_cb);
-            bind_srvs(ctx, { gpu.depth.srv.Get(), nullptr, nullptr, nullptr, gpu.stencil_srv.Get() });
-            ctx->PSSetShader(gpu.ps_motion.Get(), nullptr, 0);
-            ctx->Draw(3, 0);
+            {
+                EDAA_GPU_TIME(ctx, motion);
+                bind_srvs(ctx, {});
+                ID3D11RenderTargetView* const motion_targets[] = { gpu.motion.rtv.Get(), gpu.mask.rtv.Get() };
+                ctx->OMSetRenderTargets(2, motion_targets, nullptr);
+                ID3D11Buffer* const motion_cb[] = { gpu.motion_cb.Get() };
+                ctx->PSSetConstantBuffers(0, 1, motion_cb);
+                bind_srvs(ctx, { gpu.depth.srv.Get(), nullptr, nullptr, nullptr, gpu.stencil_srv.Get() });
+                ctx->PSSetShader(gpu.ps_motion.Get(), nullptr, 0);
+                ctx->Draw(3, 0);
+            }
 
             // 1b. Stable depth for the lens flare (drawn by the game after this point).
-            run_flare_depth(ctx, in);
+            {
+                EDAA_GPU_TIME(ctx, flare);
+                run_flare_depth(ctx, in);
+            }
 
             if (!in.config.taa_enabled || in.upscaling) {
                 gpu.history_valid = false;
@@ -986,6 +993,7 @@ namespace edaa
             }
 
             // 2a. NVIDIA DLAA or Intel XeSS instead of the EDAA TAA; falls back to the TAA if it cannot run.
+            EDAA_GPU_TIME(ctx, aa); // up to the end: the backend or the TAA
             const auto method = static_cast<aa_method>(in.config.aa_method);
             upscaler_used = -1;
 
@@ -1168,6 +1176,10 @@ namespace edaa
             }
 
             capture_on_present(queue, swapchain);
+#if EDAA_DEVELOPER
+            gpu_timing::frame(reinterpret_cast<ID3D11Device*>(queue->get_device()->get_native()),
+                reinterpret_cast<ID3D11DeviceContext*>(queue->get_immediate_command_list()->get_native()));
+#endif
         }
 
 
@@ -1211,6 +1223,7 @@ namespace edaa
             const std::lock_guard<std::mutex> lock(gpu_mutex);
             dlss::release(reinterpret_cast<ID3D11Device*>(device->get_native()));
             xess::release(reinterpret_cast<ID3D11Device*>(device->get_native()));
+            gpu_timing::release();
             watched_depth = 0;
             watched_color = 0;
             flare_ready = false;
@@ -1464,6 +1477,7 @@ namespace edaa
                 error = "unexpected format of the game's image (not R8G8B8A8)";
             }
             else {
+                EDAA_GPU_TIME(ctx, upscale);
                 // The game's image is typeless: DLSS gets a typed copy.
                 ctx->CopyResource(gpu.upscale_input.tex.Get(), source.Get());
                 upscaler_inputs u;

@@ -6,6 +6,7 @@
 // camera decoding and diagnostics. Every change is saved to ReShade.ini.
 
 #include "dlss.hpp"
+#include "gpu_timing.hpp"
 #include "xess.hpp"
 #include "state.hpp"
 
@@ -318,6 +319,16 @@ namespace edaa
             // Draw hooks include the passes they run; Present is counted on the next frame.
             ImGui::Text("Frame %.2f ms. EDAA CPU: draws %.2f (passes %.2f), binds %.2f, maps %.2f, present %.2f, mip bias %.2f ms",
                 s.frame_ms, s.cpu_ms[0], s.cpu_ms[3], s.cpu_ms[1], s.cpu_ms[2], s.cpu_ms[4], s.cpu_ms[5]);
+            float gpu_ms[gpu_timing::count];
+
+            // A few frames old. AA includes the DLAA / XeSS backend; 0 = pass not run.
+            if (gpu_timing::results(gpu_ms)) {
+                ImGui::Text("EDAA GPU: motion vectors %.3f, lens flare depth %.3f, anti-aliasing %.3f, upscaling %.3f ms", gpu_ms[gpu_timing::motion],
+                    gpu_ms[gpu_timing::flare], gpu_ms[gpu_timing::aa], gpu_ms[gpu_timing::upscale]);
+            }
+            else {
+                ImGui::TextUnformatted("EDAA GPU: no timing yet");
+            }
             ImGui::Text("Mip bias: %u sampler binds biased last frame", s.last_biased_binds);
             edit(ImGui::SliderFloat("Upscaling: extra mip bias", &s.config.mip_bias_extra, -4.0f, 2.0f, "%+.1f"));
             ImGui::Text("Last frame: %u G-buffer binds, %u draws into the HDR target, exposure downsample %s, HUD shader %s, bloom shader %s",
