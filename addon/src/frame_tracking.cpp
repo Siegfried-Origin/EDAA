@@ -77,9 +77,10 @@ namespace edaa
         // first reads the HDR scene (docs/reverse-engineering.md section 3).
         constexpr uint64_t bloom_downsample_ps = 0xb196cbbdf516e150ull;
         // Cockpit HUD / hologram pixel shader (also the one the ED Screenshot
-        // 3DMigoto fork hides). Seen in the live frame trace in the last group
-        // of draws into the HDR scene, after the exposure downsample.
-        constexpr uint64_t hud_ps_hash = 0xb4523c39a461fd35ull;
+        // 3DMigoto fork hides), in the last group of draws into the HDR scene,
+        // after the scene copy. Law & Disorder update (cb1 one register
+        // shorter): b4523c39a461fd35 -> 3e934d97cbcd7307.
+        constexpr uint64_t hud_ps_hash = 0x3e934d97cbcd7307ull;
         // Sun shadow mask pass: rebuilds positions from SV_Position (shadow_fix.cpp).
         constexpr uint64_t sun_shadow_ps = 0x77cb0c225019d08bull;
         // Tiled lighting of local lights: same ray layout in all four (shadow_fix.cpp).
@@ -88,7 +89,8 @@ namespace edaa
         constexpr uint64_t occlusion_cs = 0x403797e056b7801dull;
         // Lens flare vertex shader: tests its light against the linear depth
         // with 25 point taps (docs/reverse-engineering.md section 10).
-        constexpr uint64_t lens_flare_vs = 0x67f61c49b735ca4eull;
+        // Law & Disorder update: 67f61c49b735ca4e -> 38202a28e2b7049d (same code).
+        constexpr uint64_t lens_flare_vs = 0x38202a28e2b7049dull;
 
 
         bool is_tiled_lighting(uint64_t hash)
@@ -97,9 +99,11 @@ namespace edaa
         }
 
 
-        // System map pixel shaders (orbits, bodies, rings), drawn on every map
-        // frame and in no other captured frame (sysmap.rdc).
-        constexpr uint64_t map_ps_hashes[] = { 0xd7e5ff175bc127a8ull, 0xf5938f31368af521ull, 0x723db111682fbc7bull };
+        // System map pixel shaders (bodies, map overlay), drawn on every map
+        // frame and in no other captured frame. Law & Disorder update: bodies
+        // f5938f31368af521 -> 360eb4701dbc483e (cb1 one register shorter),
+        // 723db111682fbc7b unchanged, d7e5ff175bc127a8 no longer seen.
+        constexpr uint64_t map_ps_hashes[] = { 0x360eb4701dbc483eull, 0x723db111682fbc7bull };
 
 
         uint64_t shader_hash(const void* code, size_t size)
@@ -628,14 +632,15 @@ namespace edaa
         }
 
 
-        // TAA resolve point. Live frame order (docs/reverse-engineering.md
-        // section 3): ... sky, planets, world transparents -> exposure downsample
-        // of the HDR scene (R11G11B10 at 1/4 size) -> last group of draws into
-        // the HDR scene, which holds the cockpit HUD/holograms -> bloom.
-        // Default: resolve right before that last group (first draw into the HDR
-        // scene after the exposure downsample, or the first HUD shader draw),
-        // so the HUD is drawn after the TAA: neither jittered nor accumulated.
-        // Fallback / option off: right before the first bloom downsample.
+        // TAA resolve point. Frame order (docs/reverse-engineering.md section 3):
+        // ... sky, planets, world transparents -> copy of the HDR scene (the
+        // game's refraction source, once per frame) -> last group of draws into
+        // the HDR scene, which holds the cockpit HUD/holograms and the lens
+        // flare -> bloom. Default: resolve right before that last group (first
+        // draw after the scene copy), so the HUD is drawn after the TAA: neither
+        // jittered nor accumulated. Older markers kept as fallbacks: the first
+        // HUD shader draw, the exposure downsample (gone since the Law & Disorder
+        // update). Option off: right before the first bloom downsample.
         // Also decides this draw's jitter (want, jx, jy), under the same lock.
         void check_resolve_point(command_list* cmd_list, context_state* ctx, bool fullscreen, bool single_quad, bool& want, float& jx, float& jy)
         {
@@ -676,7 +681,10 @@ namespace edaa
                     s.exposure_target = ctx->rt0;
                 }
 
-                if (s.config.taa_before_hud && s.exposure_seen && into_scene) {
+                if (s.config.taa_before_hud && s.scene_copied) {
+                    point = "before the HUD pass (after the scene copy)";
+                }
+                else if (s.config.taa_before_hud && s.exposure_seen && into_scene) {
                     point = "before the HUD pass (after exposure downsample)";
                 }
                 else if (s.config.taa_before_hud && ctx->hud_ps) {
@@ -703,6 +711,44 @@ namespace edaa
             if (point != nullptr) {
                 run_resolve(cmd_list);
             }
+        }
+
+
+        // The game copies the HDR scene once per frame, after the world and
+        // before the HUD group (refraction source): the resolve point marker.
+        void note_scene_copy(command_list* cmd_list, resource source)
+        {
+            if (context_of(cmd_list) == nullptr) {
+                return; // not a game context (XeSS bridge)
+            }
+
+            addon_state& s = state();
+            const std::lock_guard<std::recursive_mutex> lock(s.mutex);
+
+            if (source.handle == 0 || source.handle != s.scene_color) {
+                return;
+            }
+
+            s.current.scene_copy = true;
+
+            if (!s.resolved_this_frame) {
+                s.scene_copied = true;
+            }
+        }
+
+
+        bool on_copy_resource(command_list* cmd_list, resource source, resource)
+        {
+            note_scene_copy(cmd_list, source);
+            return false;
+        }
+
+
+        bool on_copy_texture_region(command_list* cmd_list, resource source, uint32_t, const subresource_box*, resource, uint32_t, const subresource_box*,
+            filter_mode)
+        {
+            note_scene_copy(cmd_list, source);
+            return false;
         }
 
 
@@ -758,15 +804,20 @@ namespace edaa
         }
 
 
-        // Before each draw: a fullscreen pass drawn into the scene after the
-        // resolve has completed, the HUD mask snapshot is taken again.
+        // Before each draw, when upscaling: draws into the scene after the
+        // resolve that are not HUD are kept out of the HUD mask (mask updated
+        // right before them, snapshot taken again right after). Fullscreen passes
+        // (on foot: the helmet visor, which re-samples the scene copy) and the
+        // lens flare (additive glow over most of the screen): in the mask, the
+        // upscaler would take their pixels as unjittered and the jittered world
+        // under them would shake.
         void check_hud_snapshot(command_list* cmd_list, context_state* ctx, bool fullscreen)
         {
             if (ctx == nullptr || !state().upscale_pending) {
                 return;
             }
 
-            bool refresh;
+            bool retake, exclude;
             {
                 addon_state& s = state();
                 const std::lock_guard<std::recursive_mutex> lock(s.mutex);
@@ -775,12 +826,18 @@ namespace edaa
                     return;
                 }
 
-                refresh = s.hud_snapshot_stale;
-                s.hud_snapshot_stale = fullscreen && ctx->rt0 != 0 && ctx->rt0 == s.scene_color;
+                retake = s.hud_snapshot_stale;
+                exclude = (fullscreen || ctx->flare_vs) && ctx->rt0 != 0 && ctx->rt0 == s.scene_color;
+                s.hud_snapshot_stale = exclude;
             }
 
-            if (refresh) {
-                refresh_hud_snapshot(cmd_list);
+            // After an excluded draw: new snapshot. Before one: mask so far (nothing
+            // to add when the previous draw was excluded too).
+            if (retake) {
+                update_hud_snapshot(cmd_list, true);
+            }
+            else if (exclude) {
+                update_hud_snapshot(cmd_list, false);
             }
         }
 
@@ -1019,6 +1076,7 @@ namespace edaa
 
         s.exposure_seen = false;
         s.exposure_target = 0;
+        s.scene_copied = false;
         const bool upscaled = s.upscale_pending; // this frame ran for the upscaler
         s.upscale_pending = false;
         s.upscale_attempted = false;
@@ -1117,6 +1175,8 @@ namespace edaa
         reshade::register_event<reshade::addon_event::draw_indexed>(on_draw_indexed);
         reshade::register_event<reshade::addon_event::dispatch>(on_dispatch);
         reshade::register_event<reshade::addon_event::draw_or_dispatch_indirect>(on_indirect);
+        reshade::register_event<reshade::addon_event::copy_resource>(on_copy_resource);
+        reshade::register_event<reshade::addon_event::copy_texture_region>(on_copy_texture_region);
     }
 
 
@@ -1133,5 +1193,7 @@ namespace edaa
         reshade::unregister_event<reshade::addon_event::draw_indexed>(on_draw_indexed);
         reshade::unregister_event<reshade::addon_event::dispatch>(on_dispatch);
         reshade::unregister_event<reshade::addon_event::draw_or_dispatch_indirect>(on_indirect);
+        reshade::unregister_event<reshade::addon_event::copy_resource>(on_copy_resource);
+        reshade::unregister_event<reshade::addon_event::copy_texture_region>(on_copy_texture_region);
     }
 }

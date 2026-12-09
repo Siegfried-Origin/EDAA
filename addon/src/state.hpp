@@ -115,6 +115,7 @@ namespace edaa
         // Resolve point markers seen in the frame (diagnostics when it is not reached).
         uint32_t hdr_draws = 0; // draws into the HDR scene target
         bool exposure_downsample = false; // R11G11B10 draw at 1/4 render width
+        bool scene_copy = false; // the game copied the HDR scene (refraction source, right before the HUD group)
         bool hud_shader = false, bloom_shader = false;
         uint32_t gbuffer_binds = 0; // render target bindings that look like a G-buffer (4 targets + depth)
         uint32_t shadow_fixes = 0; // sun shadow mask draws given jittered constants
@@ -206,6 +207,7 @@ namespace edaa
         const char* resolve_point = "none"; // which one, for the overlay
         bool exposure_seen = false; // exposure downsample of the HDR scene drawn this frame
         uint64_t exposure_target = 0; // its render target
+        bool scene_copied = false; // HDR scene copied this frame: next draw = resolve point
         char status_text[192] = {}; // storage for a composed motion_status
         bool map_mode = false; // system/galaxy map on screen (decided from the previous frame)
         bool screenshot_mode = false; // high-resolution screenshot tiles being rendered (camera_tracker.cpp)
@@ -346,10 +348,11 @@ namespace edaa
     // scene saved at the resolve point (state not locked).
     void run_hud_mask(reshade::api::command_list* cmd_list);
 
-    // Fullscreen passes drawn into the scene after the resolve (on foot: the
-    // helmet visor tint) are not HUD: after each one, the HUD mask takes the
-    // changes so far and the snapshot is taken again (state not locked).
-    void refresh_hud_snapshot(reshade::api::command_list* cmd_list);
+    // Draws into the scene after the resolve that are not HUD (fullscreen
+    // passes such as the on-foot helmet visor, the lens flare): right before
+    // one, the HUD mask takes the changes so far (retake false); right after
+    // it, the snapshot is taken again (retake true). State not locked.
+    void update_hud_snapshot(reshade::api::command_list* cmd_list, bool retake);
 
     // Auto capture state machine, at Present (state not locked).
     void capture_on_present(reshade::api::command_queue* queue, reshade::api::swapchain* swapchain);

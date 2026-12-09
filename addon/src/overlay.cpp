@@ -331,8 +331,8 @@ namespace edaa
             }
             ImGui::Text("Mip bias: %u sampler binds biased last frame", s.last_biased_binds);
             edit(ImGui::SliderFloat("Upscaling: extra mip bias", &s.config.mip_bias_extra, -4.0f, 2.0f, "%+.1f"));
-            ImGui::Text("Last frame: %u G-buffer binds, %u draws into the HDR target, exposure downsample %s, HUD shader %s, bloom shader %s",
-                s.last.gbuffer_binds, s.last.hdr_draws, s.last.exposure_downsample ? "yes" : "no",
+            ImGui::Text("Last frame: %u G-buffer binds, %u draws into the HDR target, scene copy %s, exposure downsample %s, HUD shader %s, bloom shader %s",
+                s.last.gbuffer_binds, s.last.hdr_draws, s.last.scene_copy ? "yes" : "no", s.last.exposure_downsample ? "yes" : "no",
                 s.last.hud_shader ? "yes" : "no", s.last.bloom_shader ? "yes" : "no");
             ImGui::Text("Map on screen: %s", s.map_reason);
             ImGui::Text("On foot (first-person body drawn): %s", s.on_foot ? "yes" : "no");

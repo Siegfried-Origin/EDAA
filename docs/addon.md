@@ -34,9 +34,11 @@ Per frame, in the order the game draws:
    z-fight: station signs (the text area) and lamps flickered. Matrix-agnostic:
    works for every shader family.
 4. **Resolve point** (`frame_tracking.cpp`): right before the cockpit HUD
-   pass, i.e. the first draw into the HDR scene after the exposure
-   downsample (`R11G11B10` at 1/4 render size), or the first draw of the HUD
-   pixel shader `b4523c39a461fd35`. Everything of the world is in the HDR
+   pass, i.e. the first draw after the game's copy of the HDR scene (its
+   refraction source, once per frame), or the first draw into the HDR scene
+   after the exposure downsample (`R11G11B10` at 1/4 render size, gone since
+   the Law & Disorder update), or the first draw of the HUD pixel shader
+   (`3e934d97cbcd7307`, was `b4523c39a461fd35`). Everything of the world is in the HDR
    target then; the HUD/holograms are drawn after the TAA: not jittered, not
    accumulated, sharp. If no HUD draw goes into the scene after the exposure
    downsample (on foot), the first draw into any other target after it is
@@ -45,7 +47,7 @@ Per frame, in the order the game draws:
    to stop there ("resolve point not reached"). Fallback (option off or
    markers missing): right before the first bloom downsample (pixel shader
    `b196cbbdf516e150`). When no marker is found, the status line lists which
-   ones the frame had (G-buffer, HDR draws, exposure, HUD, bloom).
+   ones the frame had (G-buffer, HDR draws, scene copy, exposure, HUD, bloom).
 5. **GPU passes at the resolve point** (`passes.cpp`, D3D11 with the game's
    state saved/restored):
    1. motion vectors (`motion.hlsl`): camera reprojection from depth, jitter
@@ -155,7 +157,10 @@ Per frame, in the order the game draws:
    there is no bloom) `ps_hud_mask` marks the pixels that changed since
    (3x3 dilated) into an R8 render-size mask, passed to DLSS as the "bias
    current colour" mask: those pixels use the current frame only. Debug view
-   "HUD mask (upscaling)" shows it in cyan.
+   "HUD mask (upscaling)" shows it in cyan. Draws into the scene after the
+   resolve that are not HUD stay out of the mask (mask updated right before,
+   snapshot taken again right after): fullscreen passes (on foot: the helmet
+   visor) and the lens flare; else the jittered world under them shook.
    Texture mip bias (`mip_bias.cpp`, option "Texture mip bias", on): the
    game's samplers have none (MipLODBias 0, checked in game), so while
    upscaling each pixel shader sampler bound before the resolve is replaced
@@ -333,7 +338,7 @@ defaults" restores the values below. The debug view always starts off.
   cb0[4].zw) * z`) gets `cb0[4].zw += -j / size * cb0[4].xy`.
   What remains: the light right next to a strip light (`5a221a56fe342ec9`)
   changes so fast that it still flickers a little in motion below 1x.
-* The game's lens flare (star ghosts, VS `67f61c49b735ca4e`) is drawn after
+* The game's lens flare (star ghosts, VS `38202a28e2b7049d`, was `67f61c49b735ca4e`) is drawn after
   the resolve and tests its light with 25 point taps of the linear depth
   (reverse-engineering.md section 10): with the jitter it flickered near
   occluders and at the screen edges. Option "Stable lens flare" (on) runs

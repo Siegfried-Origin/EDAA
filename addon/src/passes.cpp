@@ -1127,8 +1127,8 @@ namespace edaa
                     else {
                         // Which markers this frame had, for bug reports from normal builds.
                         snprintf(s.status_text, sizeof(s.status_text),
-                            "resolve point not reached this frame (G-buffer %u, HDR draws %u, exposure %s, HUD %s, bloom %s)",
-                            s.current.gbuffer_binds, s.current.hdr_draws, s.current.exposure_downsample ? "yes" : "no",
+                            "resolve point not reached this frame (G-buffer %u, HDR draws %u, copy %s, exposure %s, HUD %s, bloom %s)",
+                            s.current.gbuffer_binds, s.current.hdr_draws, s.current.scene_copy ? "yes" : "no", s.current.exposure_downsample ? "yes" : "no",
                             s.current.hud_shader ? "yes" : "no", s.current.bloom_shader ? "yes" : "no");
                         s.motion_status = s.status_text;
                     }
@@ -1377,7 +1377,7 @@ namespace edaa
     }
 
 
-    void refresh_hud_snapshot(command_list* cmd_list)
+    void update_hud_snapshot(command_list* cmd_list, bool retake)
     {
         EDAA_PROFILE(passes);
         auto* const device = reinterpret_cast<ID3D11Device*>(cmd_list->get_device()->get_native());
@@ -1391,8 +1391,13 @@ namespace edaa
             }
 
             const state_backup backup(ctx);
-            draw_hud_mask(ctx, false); // what was drawn before the fullscreen pass
-            ctx->CopyResource(gpu.hud_snapshot.tex.Get(), reinterpret_cast<ID3D11Resource*>(gpu.color.handle));
+
+            if (retake) {
+                ctx->CopyResource(gpu.hud_snapshot.tex.Get(), reinterpret_cast<ID3D11Resource*>(gpu.color.handle));
+            }
+            else {
+                draw_hud_mask(ctx, false); // what was drawn before the excluded draw
+            }
         }
         catch (...) {
         }

@@ -242,6 +242,80 @@ shader draw): the HUD is composited after the TAA, not jittered, not
 accumulated. Note that D3D11 render target binds always report 8 slots
 (empty ones included); count the non-empty ones.
 
+**Law & Disorder update (2026-12-09): resolve point after the scene copy.**
+Five captures (`Captures/2026-12-09-frame2157/4853/17025/27168/38217`,
+2560x1440, cockpit, on foot, stars in view). `cb1` is one register shorter
+from somewhere above `c92` (camera block: section 1), so every shader that
+reads those registers changed hash although its code did not:
+
+| Shader | Before | Now |
+|---|---|---|
+| cockpit HUD/holograms PS (same code, cb1 indices -1) | `b4523c39a461fd35` | `3e934d97cbcd7307` (VS `e625acc760d9a8a1`) |
+| lens flare VS (same code, texel size now `c331`) | `67f61c49b735ca4e` | `38202a28e2b7049d` |
+| main model VS (t33 stride still 336, same reads) | `63d33a9c14411ed8` | `7b407b5971ac4544` |
+| other HUD-group PS (old ship_inside -> 27168) | `4a533b975e4998bf`, `c4f04894e3f6ae79`, `9798f7cba8194a6c` | `d1acf9cb9a382c30`, `c99fe0e26fb7d976`, `b8091a679addbe1b` |
+
+Unchanged: bloom downsample `b196cbbdf516e150`, lens flare PS
+`30d735119c892bde`, linear depth PS `6dbaa95de389a537`, sun shadow PS
+`77cb0c225019d08b`, tiled lighting `932e687ab8739aeb`/`a6542bbe3011f87f`,
+AO `403797e056b7801d`, tonemap `380822531cf1f3d4`, SSAA downsample
+`2192bc2cb917f8bb`. Not seen in these captures (not re-checked): tiled
+lighting `b499f7667d34932c`/`083dc2646abe2d51`, system map PS (two of the
+three read `cb1[295]`, so they probably changed hash too).
+
+The frame order changed in one place: the exposure downsample right after
+the scene copy (`R11G11B10` 1/4 size, 960x540 + 320x180 at 4K) is gone. The
+remaining luminance pass is after bloom (320x180, PS `c98ff62818d16931`).
+Order now: ... world transparents -> **copy HDR -> same-size `R11G11B10`
+(CopySubresourceRegion, the refraction source)** -> last group of draws into
+the HDR scene (cockpit HUD/holograms, the lens flare in the middle of them,
+a few post-copy world draws) -> bloom. Since the HUD hash and the exposure
+marker were both lost, the add-on fell back to "before bloom": the HUD was
+jittered and accumulated (ghosting/flicker), and the lens flare lost its
+stable depth (flicker of star ghosts back).
+
+The scene copy is in every capture, old and new (30 dumps in `analysis/`:
+cockpit, station, planet, SRV, on foot, free camera, menu, loading, maps),
+exactly once per frame and always before bloom; in the old captures it was
+directly before the exposure downsample, so "first draw after the scene copy"
+is the same split point as before. The add-on now resolves there (copy
+events `copy_resource` / `copy_texture_region` with the HDR scene as
+source); the HUD shader and the exposure downsample stay as fallbacks, then
+the bloom downsample. Note: at 2560 the second bloom mip (640x360
+`R11G11B10`) has the old exposure size, so the exposure marker now fires
+inside bloom (harmless: the resolve has happened by then).
+
+**Law & Disorder, second set** (`Captures/2026-12-09 204254`: galaxy and
+system map at 1x, then ship, on foot, galaxy and system map at 0.5x,
+render 1280x720 for a 2560x1440 display):
+
+* System map PS: bodies `f5938f31368af521` -> `360eb4701dbc483e` (same
+  code, cb1 -1), `723db111682fbc7b` unchanged (reads only `cb1[91]`),
+  `d7e5ff175bc127a8` not drawn (already absent in `sysmap2`). Both are in
+  the map frames only (checked against all 11 new dumps).
+* Galaxy map: 2 G-buffer draws, no sun shadow pass: still caught by the
+  "no shadows, < 32 G-buffer draws" rule (no shader hash needed).
+* 0.5x: same order as 1x at render size (scene copy, HUD group, lens flare,
+  bloom from 640x360, luminance 160x90, tonemap 1280x720), then one
+  fullscreen triangle (now 3 vertices, was a 4-vertex quad) with
+  `2192bc2cb917f8bb` reading the tonemapped image in PS `t0` into the
+  back buffer: the upscale draw EDAA replaces, recognised as before.
+* On foot, a fullscreen triangle is drawn right after the scene copy
+  (`cfd7b42fc6b1d609`, VS `3b9a34a2baba33d8`, depth GREATER_EQUAL, dual
+  source blend `dst * o1 + o0`): the helmet visor. It re-samples the scene
+  copy (`t1`) with a distortion and tints the scene; 55 % of the texels
+  change. The lens flare (additive, `SrcAlpha, One`) changes 90 % of the
+  texels when a star is in view.
+* HUD mask (upscaling): pixels changed between the resolve point and bloom.
+  Simulated with the `ps_hud_mask` rule (before its 3x3 dilation): ship
+  13 % (HUD and holograms; the flare falls inside it), on foot 12 %, of
+  which 6.6 % from the visor and 4 % from the flare. Mask pixels are
+  upscaled as unjittered content (TAAU) or current-frame only (DLSS,
+  XeSS), so the jittered world under the visor/flare shook. The visor pass
+  was meant to be excluded, but the mask was updated after it instead of
+  before. Now both fullscreen passes and the lens flare are kept out of the
+  mask: mask updated right before them, snapshot taken again right after.
+
 **Resolution handling**: everything up to SMAA runs at
 `display x SSAAMultiplier` (`cb1 c189`); a single fullscreen draw downsamples
 to the backbuffer before the HUD. Bloom/glare work at fixed fractions of the
@@ -500,7 +574,8 @@ The lens flare is one instanced draw, present in every capture (two when
 two light sources are in view), and always the **last draw into the HDR
 scene, right before the first bloom downsample** (`b196cbbdf516e150`):
 
-* VS `67f61c49b735ca4e`, PS `30d735119c892bde`, 6 indices x 12 instances
+* VS `67f61c49b735ca4e` (`38202a28e2b7049d` since Law & Disorder: same
+  code, cb1 one register lower), PS `30d735119c892bde`, 6 indices x 12 instances
   (one sprite per ghost), additive blend, no depth test, viewport not
   jittered (it is drawn after the EDAA resolve);
 * PS: two BC7 2048x1024 sprite atlases, colour x `cb1 c92`, `c90`;
