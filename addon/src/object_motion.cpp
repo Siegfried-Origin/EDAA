@@ -221,7 +221,7 @@ namespace edaa
         }
 
 
-        // Row-vector viewProj (c270-c273) applied to a camera-relative point -> UV; false if behind.
+        // Row-vector camera viewProj applied to a camera-relative point -> UV; false if behind.
         bool project(const camera_frame& c, const float world[3], float uv[2])
         {
             const float p[3] = { world[0] - c.position[0], world[1] - c.position[1], world[2] - c.position[2] };

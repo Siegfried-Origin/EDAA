@@ -85,7 +85,7 @@ namespace edaa
         float debug_motion_pixels = 16.0f; // motion that saturates the debug colours
     };
 
-    // One perspective camera: c270-c273 (row-vector viewProj) and c275.
+    // One perspective camera: row-vector viewProj and position (camera.hpp, reg).
     struct camera_frame
     {
         float view_proj[16] = {};
@@ -100,7 +100,7 @@ namespace edaa
     {
         camera_info info;
         const char* source = ""; // "Map" or "UpdateSubresource"
-        float regs[11][4] = {}; // c189, c196-c199, c270-c275
+        float regs[reg::diag_count][4] = {}; // from reg::diag_first
     };
 
     // Counters for one frame.
@@ -159,7 +159,7 @@ namespace edaa
         float read_ms = 0, match_ms = 0; // CPU cost
     };
 
-    // Reference frame of the scene, from how the camera position (c275) moves.
+    // Reference frame of the scene, from how the camera position moves.
     enum class frame_mode
     {
         unknown,
@@ -194,7 +194,7 @@ namespace edaa
         camera_frame candidates[max_candidates];
         int candidate_count = 0;
         camera_frame camera, prev_camera; // main camera of the last completed frame and the one before
-        float camera_speed = 0; // smoothed |delta c275| per frame, metres
+        float camera_speed = 0; // smoothed |delta camera position| per frame, metres
         frame_mode mode = frame_mode::unknown;
         bool vehicle_known = false; // last resolve found the vehicle's motion
         bool on_foot = false; // last resolve saw the first-person body camera (vehicle mask disabled)

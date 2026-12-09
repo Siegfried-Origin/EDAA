@@ -47,13 +47,9 @@ namespace edaa
         }
 
 
-        void copy_diag_registers(const float* regs, float out[11][4])
+        void copy_diag_registers(const float* regs, float out[reg::diag_count][4])
         {
-            const int indices[11] = { reg::render_size, 196, 197, 198, 199, 270, 271, 272, 273, 274, 275 };
-
-            for (int i = 0; i < 11; ++i) {
-                std::memcpy(out[i], regs + indices[i] * 4, 16);
-            }
+            std::memcpy(out, regs + reg::diag_first * 4, reg::diag_count * 16);
         }
 
 
@@ -63,10 +59,8 @@ namespace edaa
             int n = snprintf(msg, sizeof(msg), "EDAA dump: cb %llx via %s -> %s (%s), sx %g sy %g |w| %g near %g\n",
                 static_cast<unsigned long long>(resource), u.source, to_string(u.info.kind), u.info.reason,
                 u.info.sx, u.info.sy, u.info.w_length, u.info.near_plane);
-            const char* names[11] = { "c189", "c196", "c197", "c198", "c199", "c270", "c271", "c272", "c273", "c274", "c275" };
-
-            for (int i = 0; i < 11 && n > 0 && n < static_cast<int>(sizeof(msg)); ++i) {
-                n += snprintf(msg + n, sizeof(msg) - n, "  %s = %g %g %g %g\n", names[i], u.regs[i][0], u.regs[i][1], u.regs[i][2], u.regs[i][3]);
+            for (int i = 0; i < reg::diag_count && n > 0 && n < static_cast<int>(sizeof(msg)); ++i) {
+                n += snprintf(msg + n, sizeof(msg) - n, "  c%d = %g %g %g %g\n", reg::diag_first + i, u.regs[i][0], u.regs[i][1], u.regs[i][2], u.regs[i][3]);
             }
 
             reshade::log::message(reshade::log::level::info, msg);

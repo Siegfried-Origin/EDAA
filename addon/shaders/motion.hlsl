@@ -4,9 +4,9 @@
 
 cbuffer motion_constants : register(b0)
 {
-    row_major float4x4 inv_view_proj; // inverse of the current unjittered c270-c273
-    row_major float4x4 prev_view_proj; // previous frame c270-c273
-    float4 camera_delta; // xyz: current camera position - previous (c275)
+    row_major float4x4 inv_view_proj; // inverse of the current unjittered camera viewProj
+    row_major float4x4 prev_view_proj; // previous frame camera viewProj
+    float4 camera_delta; // xyz: current camera position - previous
     float4 params; // xy: jitter in UV, z: near plane, w: vehicle mask distance (m)
     float4 render_size; // w, h, 1/w, 1/h
     float4 debug; // x: mode (1 motion, 2 mask, 3 depth, 4 history rejection, 5 objects, 6 temporal change, 7 HUD mask), y: pixels for full colour,

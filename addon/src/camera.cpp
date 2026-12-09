@@ -38,23 +38,23 @@ namespace edaa
             info.camera_pos[i] = r(regs, reg::camera_pos)[i];
         }
 
-        // c273 = (0, 0, near, 0) for a reverse-Z infinite perspective,
+        // Row 3 = (0, 0, near, 0) for a reverse-Z infinite perspective,
         // (0, 0, z, 1) for an orthographic projection.
         const float* vp3 = r(regs, reg::view_proj + 3);
 
         if (!near_zero(vp3[0]) || !near_zero(vp3[1])) {
-            info.reason = "c273 is not (0, 0, near, 0) or (0, 0, z, 1)";
+            info.reason = "row 3 is not (0, 0, near, 0) or (0, 0, z, 1)";
             return info;
         }
 
         if (std::fabs(vp3[3] - 1.0f) < 1e-6f) {
             info.kind = view_kind::orthographic;
-            info.reason = "c273.w = 1";
+            info.reason = "row 3 .w = 1";
             return info;
         }
 
         if (!near_zero(vp3[3]) || vp3[2] <= 0.0f) {
-            info.reason = "c273 is not (0, 0, near, 0) or (0, 0, z, 1)";
+            info.reason = "row 3 is not (0, 0, near, 0) or (0, 0, z, 1)";
             return info;
         }
 
@@ -74,7 +74,7 @@ namespace edaa
         info.near_plane = vp3[2];
 
         if (info.sx <= 0.0f || info.sy <= 0.0f || std::fabs(info.w_length - 1.0f) > 1e-3f) {
-            info.reason = "c270-c272 is not rotation * projection";
+            info.reason = "rows 0-2 are not rotation * projection";
             return info;
         }
 

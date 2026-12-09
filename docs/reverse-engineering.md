@@ -20,6 +20,22 @@ Capture settings (from `Options\Graphics`): display 2560x1440,
 
 ## 1. Camera constant buffer
 
+> **Game update "Law & Disorder" (2026-12-09): the camera block moved down by one
+> register.** Register numbers in this document come from the captures of
+> September-November 2026. Since the update, every register from the viewProj
+> on is one lower: viewProj `c269-c272` (was `c270-c273`), forward `c273`
+> (was `c274`), position `c274` and `c275` (were `c275` and `c276`).
+> Registers below `c269` were not re-checked. Found with the add-on's frame
+> dump (Diagnostics > "Dump/trace next frame", also written by the developer
+> capture Ctrl+Shift+C): every camera update failed the `(0, 0, near, 0)`
+> test on `c273`, while the dump showed `c272 = (0, 0, 0.025, 0)` and
+> `c273` = a unit vector equal to the w column of `c270-c271` (the forward
+> vector). Shadow cascades showed the same shift (`c272 = (0, 0, 0.5, 1)`).
+> The register numbers live in one place, `addon/src/camera.hpp`
+> (`namespace reg`); the dump prints `c266-c276` so the next shift is easy
+> to spot.
+
+
 ### 1.1 Where it is
 
 One per-view constant buffer, bound as **`cb1` in VS, PS and CS**

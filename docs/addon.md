@@ -11,10 +11,12 @@ Per frame, in the order the game draws:
 
 1. **Camera tracking** (`camera_tracker.cpp`, `camera.cpp`): every update of
    the camera constant buffer `cb1` (Map/Unmap or UpdateSubresource) is
-   decoded. A perspective camera is `c273 = (0,0,near,0)` with `c270-c272` =
+   decoded. A perspective camera is `c272 = (0,0,near,0)` with `c269-c271` =
    rotation * projection; FOV, aspect and near come from it, the position
-   from `c275`. `c189` and `c192-c199` are not used: they are not written in
-   the running game (reverse-engineering.md, note in 1.1).
+   from `c274` (one register lower than before the game update of
+   2026-12-09, see reverse-engineering.md section 1). `c189` and `c192-c199`
+   are not used: they are not written in the running game
+   (reverse-engineering.md, note in 1.1).
 2. **Scene detection** (`frame_tracking.cpp`): the scene depth and HDR colour
    target are the largest depth buffer bound with 4 real colour targets of
    the same size and the back buffer's aspect (G-buffer pass); RT3 is the

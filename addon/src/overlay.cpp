@@ -456,10 +456,8 @@ namespace edaa
 
                     if (ImGui::TreeNode("update", "#%d %s: near %g, vfov %.2f, aspect %.4f", i, u.source,
                             u.info.near_plane, u.info.vfov_deg, u.info.aspect)) {
-                        const char* names[11] = { "c189", "c196", "c197", "c198", "c199", "c270", "c271", "c272", "c273", "c274", "c275" };
-
-                        for (int r = 0; r < 11; ++r) {
-                            ImGui::Text("%s  % 12.6g % 12.6g % 12.6g % 12.6g", names[r], u.regs[r][0], u.regs[r][1], u.regs[r][2], u.regs[r][3]);
+                        for (int r = 0; r < reg::diag_count; ++r) {
+                            ImGui::Text("c%d  % 12.6g % 12.6g % 12.6g % 12.6g", reg::diag_first + r, u.regs[r][0], u.regs[r][1], u.regs[r][2], u.regs[r][3]);
                         }
 
                         ImGui::TreePop();
